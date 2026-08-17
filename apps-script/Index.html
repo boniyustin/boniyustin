@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f7f8f9;
+      --border: #dfe3e6;
+      --text: #1a1c1e;
+      --muted: #5f6669;
+      --accent: #1a73e8;
+      --ok: #137333;
+      --warn: #b06000;
+      --danger: #b3261e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #17191c;
+        --surface: #212429;
+        --border: #34383d;
+        --text: #e6e8ea;
+        --muted: #9aa0a6;
+        --accent: #8ab4f8;
+        --ok: #7cc47f;
+        --warn: #f0b357;
+        --danger: #f2938c;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    h1 { font-size: 16px; margin: 0 0 2px; }
+    .sub { color: var(--muted); font-size: 12px; margin-bottom: 16px; }
+
+    .toolbar {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+      padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    button {
+      font: inherit; font-size: 13px; padding: 7px 13px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: var(--muted); }
+    button:disabled { opacity: .5; cursor: default; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    @media (prefers-color-scheme: dark) { button.primary { color: #17191c; } }
+    button.approve { border-color: var(--ok); color: var(--ok); }
+    button.reject { border-color: var(--danger); color: var(--danger); }
+    input[type=number] { font: inherit; width: 56px; padding: 6px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+
+    #status { font-size: 12px; color: var(--muted); min-height: 18px; margin-bottom: 12px; }
+    #status.error { color: var(--danger); }
+
+    .card {
+      border: 1px solid var(--border); border-radius: 10px;
+      background: var(--surface); padding: 12px; margin-bottom: 12px;
+    }
+    .card.approved { border-color: var(--ok); }
+    .card.posted { opacity: .65; }
+
+    .meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+    .badge {
+      font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+      padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted);
+    }
+    .badge.state-approved { color: var(--ok); border-color: var(--ok); }
+    .badge.state-posted { color: var(--accent); border-color: var(--accent); }
+    .badge.state-failed { color: var(--danger); border-color: var(--danger); }
+    .name { font-weight: 600; }
+    .angle { color: var(--muted); font-size: 12px; }
+
+    textarea {
+      width: 100%; min-height: 108px; resize: vertical; font: inherit;
+      padding: 9px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text);
+    }
+    .foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+    .count { font-size: 12px; color: var(--muted); margin-right: auto; }
+    .count.over { color: var(--danger); font-weight: 600; }
+    .flag { font-size: 12px; color: var(--warn); width: 100%; }
+    .err { font-size: 12px; color: var(--danger); width: 100%; }
+    .empty { color: var(--muted); padding: 28px 0; text-align: center; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <h1>Social Agent</h1>
+  <div class="sub" id="subtitle">Loading…</div>
+
+  <div class="toolbar">
+    <button class="primary" id="genBtn" onclick="generate()">Generate drafts</button>
+    <input type="number" id="genCount" min="1" max="8" value="5" title="How many drafts (max 8)">
+    <button onclick="refresh()">Refresh</button>
+  </div>
+
+  <div id="status"></div>
+  <div id="list"></div>
+
+<script>
+  var state = { queue: [] };
+
+  function say(message, isError) {
+    var el = document.getElementById('status');
+    el.textContent = message || '';
+    el.className = isError ? 'error' : '';
+  }
+
+  function busy(on) {
+    document.getElementById('genBtn').disabled = on;
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function refresh() {
+    say('Loading…');
+    google.script.run
+      .withSuccessHandler(function (data) { apply(data); say(''); })
+      .withFailureHandler(function (err) { say(err.message, true); })
+      .uiBootstrap();
+  }
+
+  function apply(data) {
+    state = data;
+    document.getElementById('subtitle').textContent =
+      data.productCount + ' product(s) · ' + (data.platforms.join(', ') || 'no platforms set') + ' · ' + data.model;
+    document.getElementById('genCount').value = Math.min(data.draftsPerRun || 5, 8);
+    render();
+  }
+
+  function generate() {
+    var count = Number(document.getElementById('genCount').value) || 5;
+    busy(true);
+    say('Writing drafts — this takes 20–60 seconds…');
+    google.script.run
+      .withSuccessHandler(function (res) {
+        busy(false);
+        apply(res.bootstrap);
+        say('Added ' + res.created + ' draft(s).');
+      })
+      .withFailureHandler(function (err) { busy(false); say(err.message, true); })
+      .uiGenerate(count);
+  }
+
+  function setStatus(id, status) {
+    say('Saving…');
+    google.script.run
+      .withSuccessHandler(function (data) { apply(data); say(''); })
+      .withFailureHandler(function (err) { say(err.message, true); })
+      .uiSetStatus(id, status);
+  }
+
+  function save(id, el) {
+    var item = state.queue.filter(function (q) { return q.id === id; })[0];
+    if (!item || item.text === el.value) return;
+    item.text = el.value;
+    google.script.run
+      .withSuccessHandler(function () { say('Saved.'); })
+      .withFailureHandler(function (err) { say(err.message, true); })
+      .uiSaveDraft(id, el.value);
+  }
+
+  function countChars(id) {
+    var item = state.queue.filter(function (q) { return q.id === id; })[0];
+    var el = document.getElementById('ta-' + id);
+    var out = document.getElementById('ct-' + id);
+    if (!item || !el || !out) return;
+    var n = el.value.length;
+    out.textContent = n + (item.limit ? ' / ' + item.limit : '') + ' characters';
+    out.className = 'count' + (item.limit && n > item.limit ? ' over' : '');
+  }
+
+  function render() {
+    var list = document.getElementById('list');
+    if (!state.queue.length) {
+      list.innerHTML = '<div class="empty">No drafts yet. Hit <b>Generate drafts</b> to make some.</div>';
+      return;
+    }
+
+    list.innerHTML = state.queue.map(function (q) {
+      var over = q.limit && q.text.length > q.limit;
+      var missingImage = q.needs_image && !q.image_url;
+      var canApprove = q.status === 'pending' && !over && !missingImage;
+
+      return '' +
+        '<div class="card ' + esc(q.status) + '">' +
+          '<div class="meta">' +
+            '<span class="badge">' + esc(q.platform) + '</span>' +
+            '<span class="name">' + esc(q.product_name) + '</span>' +
+            '<span class="angle">' + esc(q.angle) + '</span>' +
+            '<span class="badge state-' + esc(q.status) + '">' + esc(q.status) + '</span>' +
+          '</div>' +
+          '<textarea id="ta-' + q.id + '" oninput="countChars(\'' + q.id + '\')" ' +
+            'onblur="save(\'' + q.id + '\', this)">' + esc(q.text) + '</textarea>' +
+          (q.hashtags ? '<div class="angle" style="margin-top:6px">#' + esc(q.hashtags.split(/\s+/).join(' #')) + '</div>' : '') +
+          '<div class="foot">' +
+            '<span class="count' + (over ? ' over' : '') + '" id="ct-' + q.id + '">' +
+              q.text.length + (q.limit ? ' / ' + q.limit : '') + ' characters</span>' +
+            (q.status === 'pending'
+              ? '<button class="approve" ' + (canApprove ? '' : 'disabled ') +
+                  'onclick="setStatus(\'' + q.id + '\', \'approved\')">Approve</button>' +
+                '<button class="reject" onclick="setStatus(\'' + q.id + '\', \'rejected\')">Reject</button>'
+              : '') +
+            (q.status === 'approved'
+              ? '<button onclick="setStatus(\'' + q.id + '\', \'pending\')">Unapprove</button>'
+              : '') +
+            (q.post_url ? '<a href="' + esc(q.post_url) + '" target="_blank">View post</a>' : '') +
+            (over ? '<div class="flag">Over the ' + q.limit + '-character limit for ' + esc(q.platform) + ' — trim it before approving.</div>' : '') +
+            (missingImage ? '<div class="flag">Instagram needs an image. Add an image_url to this product in the Products tab.</div>' : '') +
+            (q.error ? '<div class="err">' + esc(q.error) + '</div>' : '') +
+          '</div>' +
+        '</div>';
+    }).join('');
+  }
+
+  refresh();
+</script>
+</body>
+</html>
